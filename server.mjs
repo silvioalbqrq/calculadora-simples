@@ -52,7 +52,7 @@ const servidor = http.createServer((req, res) => {
     proxy.on("error", () => {
       if (!res.headersSent) {
         res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" });
-        res.end(JSON.stringify({ erro: "Motor oficial indisponível. Inicie a API na porta 8082." }));
+        res.end(JSON.stringify({ erro: "Motor indisponível. Inicie a API local ou use ?api=<base>." }));
       } else {
         res.end();
       }

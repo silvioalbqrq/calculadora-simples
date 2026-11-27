@@ -1,19 +1,41 @@
-// Calculadora Simples Nacional — IBS/CBS.
-// O DAS é estimado localmente pela LC 123; o IBS/CBS da operação vem do motor
+// Calculadora Simples Nacional â€” IBS/CBS.
+// O DAS Ã© estimado localmente pela LC 123; o IBS/CBS da operaÃ§Ã£o vem do motor
 // oficial da Receita Federal (API do Simples Nacional, NT 2026.005).
 (() => {
   "use strict";
 
-  const API = window.API_BASE || "/api";
-  // cbsFixo: percentual de CBS já escolhido (estimado ou digitado). Null = recalcular pelo anexo.
+  // Base da API do motor do Simples (Render). PRECISA do sufixo "/api": as rotas
+  // sÃ£o /api/versao e /api/calculadora/... â€” sem ele, tudo responde 404 e a pÃ¡gina
+  // nasce "motor offline". Ordem: ?api= da URL > window.API_BASE > padrÃ£o.
+  const HOST_PADRAO = "https://calculadora-simples-api-1.onrender.com";
+  const API = (() => {
+    const daUrl = new URLSearchParams(location.search).get("api");
+    let base = String(daUrl || window.API_BASE || HOST_PADRAO).trim().replace(/\/+$/, "");
+    if (!/\/api$/.test(base)) base += "/api";
+    return base;
+  })();
+
+  // O plano gratuito do Render hiberna: o primeiro acesso depois de um tempo
+  // parado pode levar ~1 min. Esperamos mais que o padrÃ£o do navegador.
+  const ESPERA_MS = 90000;
+  async function buscar(caminho, opcoes) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ESPERA_MS);
+    try {
+      return await fetch(API + caminho, Object.assign({}, opcoes, { signal: ctl.signal }));
+    } finally {
+      clearTimeout(t);
+    }
+  }
+  // cbsFixo: percentual de CBS jÃ¡ escolhido (estimado ou digitado). Null = recalcular pelo anexo.
   const state = { atividades: [], versao: null, cbsFixo: null, calculando: false };
 
   const $ = (sel) => document.querySelector(sel);
   const nfMoney = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
   const nfPct = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
-  // Alíquotas nominais e deduções da LC 123/2006 (Anexos I a V).
-  // cbs = fração média do DAS correspondente a PIS+Cofins em 2027 (vira CBS), estimativa.
+  // AlÃ­quotas nominais e deduÃ§Ãµes da LC 123/2006 (Anexos I a V).
+  // cbs = fraÃ§Ã£o mÃ©dia do DAS correspondente a PIS+Cofins em 2027 (vira CBS), estimativa.
   const ANEXOS = {
     I: { cbs: 15.5, faixas: [[180000, 4, 0], [360000, 7.3, 5940], [720000, 9.5, 13860], [1800000, 10.7, 22500], [3600000, 14.3, 87300], [4800000, 19, 378000]] },
     II: { cbs: 15, faixas: [[180000, 4.5, 0], [360000, 7.8, 5940], [720000, 10, 13860], [1800000, 11.2, 22500], [3600000, 14.7, 85500], [4800000, 30, 720000]] },
@@ -30,14 +52,15 @@
     if (!s.includes(",") && /^\d{1,3}(\.\d{3})+$/.test(s)) return Number(s.replace(/\./g, ""));
     return Number(s.replace(/\./g, "").replace(",", "."));
   }
-  const money = (n) => (Number.isFinite(n) ? nfMoney.format(n) : "—");
-  const pct = (n) => (Number.isFinite(n) ? nfPct.format(n) + "%" : "—");
+  const money = (n) => (Number.isFinite(n) ? nfMoney.format(n) : "â€”");
+  const pct = (n) => (Number.isFinite(n) ? nfPct.format(n) + "%" : "â€”");
   const pctInput = (n) => n.toFixed(4).replace(".", ",");
   const valor2 = (n) => (Number.isFinite(n) ? n.toFixed(2) : "0.00");
   const valor4 = (n) => (Number.isFinite(n) ? n.toFixed(4) : "0.0000");
 
   function hojeISO() {
-    return new Date().toISOString().slice(0, 10);
+    const d = new Date();
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   }
 
   function atualAtividade() {
@@ -60,11 +83,19 @@
     if (!(rbt12 > 0) || !ANEXOS[anexo]) return null;
 
     const tabela = ANEXOS[anexo];
+
+    // Fora do Simples ou acima do sublimite: nÃ£o se estima o DAS. Extrapolar a
+    // Ãºltima faixa produziria uma alÃ­quota inventada (ex.: 11,44% com RBT12 5 mi).
+    if (rbt12 > LIMITE) {
+      return { fora: true, motivo: "RBT12 acima de R$ 4,8 milhÃµes: a empresa nÃ£o estÃ¡ no Simples Nacional; nÃ£o hÃ¡ DAS a estimar." };
+    }
+    if (rbt12 > SUBLIMITE) {
+      return { fora: true, motivo: "RBT12 acima do sublimite de R$ 3,6 milhÃµes: ICMS/ISS saem do DAS, entÃ£o a alÃ­quota efetiva do anexo nÃ£o se aplica." };
+    }
+
     const faixa = tabela.faixas.find((f) => rbt12 <= f[0]) || tabela.faixas[tabela.faixas.length - 1];
     const efetiva = ((rbt12 * faixa[1] / 100 - faixa[2]) / rbt12) * 100;
     const avisos = [];
-    if (rbt12 > LIMITE) avisos.push("RBT12 acima de R$ 4,8 milhões: fora do limite do Simples.");
-    else if (rbt12 > SUBLIMITE) avisos.push("RBT12 acima do sublimite de R$ 3,6 milhões: ICMS/ISS fora do DAS; a estimativa não se aplica.");
 
     const fr = Number.isFinite(folha) ? folha / rbt12 : NaN;
     if (atividade && atividade.sujeitaFatorR && Number.isFinite(fr)) {
@@ -85,17 +116,24 @@
     const d = dadosDas();
     const base = somaBases();
     if (!d) {
-      $("#aliqDas").textContent = "—";
-      $("#dasValor").textContent = "—";
-      $("#parcelaCbs").textContent = "—";
+      $("#aliqDas").textContent = "â€”";
+      $("#dasValor").textContent = "â€”";
+      $("#parcelaCbs").textContent = "â€”";
       $("#dasFonte").textContent = "Informe o RBT12 para estimar o DAS.";
       return;
     }
     if (d.zero) {
-      $("#aliqDas").textContent = "Não tributável";
+      $("#aliqDas").textContent = "NÃ£o tributÃ¡vel";
       $("#dasValor").textContent = money(0);
       $("#parcelaCbs").textContent = money(0);
-      $("#dasFonte").textContent = "Atividade 90: operação não tributável; sem DAS sobre esta receita.";
+      $("#dasFonte").textContent = "Atividade 90: operaÃ§Ã£o nÃ£o tributÃ¡vel; sem DAS sobre esta receita.";
+      return;
+    }
+    if (d.fora) {
+      $("#aliqDas").textContent = "NÃ£o se aplica";
+      $("#dasValor").textContent = "â€”";
+      $("#parcelaCbs").textContent = "â€”";
+      $("#dasFonte").textContent = d.motivo;
       return;
     }
 
@@ -126,10 +164,10 @@
     row.className = "item";
     row.innerHTML =
       '<span class="item-num" aria-hidden="true"></span>' +
-      '<label>Base (R$)<input class="base" data-rotulo="Base de cálculo" inputmode="decimal" autocomplete="off" placeholder="1.000,00"></label>' +
+      '<label>Base (R$)<input class="base" data-rotulo="Base de cÃ¡lculo" inputmode="decimal" autocomplete="off" placeholder="1.000,00"></label>' +
       '<label>NCM<input class="ncm" data-rotulo="NCM" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="22030000"></label>' +
       '<label>cClassTrib<input class="cct" data-rotulo="cClassTrib" inputmode="numeric" autocomplete="off" maxlength="6" value="000001"></label>' +
-      '<button type="button" class="remover" title="Remover item" aria-label="Remover item">×</button>';
+      '<button type="button" class="remover" title="Remover item" aria-label="Remover item">Ã—</button>';
     row.querySelector(".base").value = dados.base || "";
     row.querySelector(".ncm").value = dados.ncm || "";
     row.querySelector(".cct").value = dados.cct || "000001";
@@ -153,20 +191,20 @@
     }));
   }
 
-  // ---------- Catálogo e versão ----------
+  // ---------- CatÃ¡logo e versÃ£o ----------
   async function carregarVersao() {
     try {
-      const r = await fetch(API + "/versao", { headers: { Accept: "application/json" } });
+      const r = await buscar("/versao", { headers: { Accept: "application/json" } });
       if (!r.ok) throw new Error("HTTP " + r.status);
       const v = await r.json();
       state.versao = v;
-      $("#motor").textContent = "motor " + v.versaoApp + " · base " + v.versaoDb;
+      $("#motor").textContent = "motor " + v.versaoApp + " Â· base " + v.versaoDb;
       $("#motor").className = "motor ok";
-      $("#versao").textContent = "Motor oficial " + v.versaoApp + " · base " + v.versaoDb + " · " + (v.descricaoVersaoDb || "");
+      $("#versao").textContent = "Motor oficial " + v.versaoApp + " Â· base " + v.versaoDb + " Â· " + (v.descricaoVersaoDb || "");
     } catch (e) {
       $("#motor").textContent = "motor offline";
       $("#motor").className = "motor erro";
-      $("#versao").textContent = "Motor oficial indisponível. Inicie a API na porta 8082 para calcular.";
+      $("#versao").textContent = "Motor indisponÃ­vel agora. Se o serviÃ§o do Render estava parado, ele acorda em atÃ© um minuto â€” recarregue a pÃ¡gina.";
     }
   }
 
@@ -176,22 +214,22 @@
     const sel = $("#atividade");
     const anterior = sel.value;
     try {
-      const r = await fetch(API + "/calculadora/simples-nacional/atividades?data=" + encodeURIComponent(data), {
+      const r = await buscar("/calculadora/simples-nacional/atividades?data=" + encodeURIComponent(data), {
         headers: { Accept: "application/json" },
       });
       if (!r.ok) throw new Error("HTTP " + r.status);
       const todas = await r.json();
-      // O catálogo é por documento; sem filtro (ou documento fora do catálogo) mostra todas.
-      state.atividades = todas.filter((a) => a.disponivel && (a.tpDocsAdmissiveis || []).includes(doc));
+      // O catÃ¡logo Ã© por documento; sem filtro (ou documento fora do catÃ¡logo) mostra todas.
+      state.atividades = todas.filter((a) => a.disponivel && (a.tpDocsAdmissiveis || []).map(String).includes(String(doc)));
       if (!state.atividades.length) state.atividades = todas.filter((a) => a.disponivel);
       sel.innerHTML = "";
       for (const a of state.atividades) {
         const opt = document.createElement("option");
         opt.value = a.codigo;
-        opt.textContent = a.codigo + " — " + a.descricao;
+        opt.textContent = a.codigo + " â€” " + a.descricao;
         sel.append(opt);
       }
-      // O placeholder existe só no HTML; se nenhum item casou com a data, repõe para não ficar vazio sem aviso.
+      // O placeholder existe sÃ³ no HTML; se nenhum item casou com a data, repÃµe para nÃ£o ficar vazio sem aviso.
       if (!state.atividades.length) {
         const vazio = document.createElement("option");
         vazio.value = "";
@@ -202,8 +240,8 @@
       sel.value = mantida ? anterior : (state.atividades[0] ? state.atividades[0].codigo : "");
       atualizarAjudaAtividade();
     } catch (e) {
-      sel.innerHTML = '<option value="">Catálogo indisponível</option>';
-      $("#atividadeAjuda").textContent = "Inicie o motor oficial para carregar as atividades.";
+      sel.innerHTML = '<option value="">CatÃ¡logo indisponÃ­vel</option>';
+      $("#atividadeAjuda").textContent = "NÃ£o foi possÃ­vel carregar o catÃ¡logo. Confira a conexÃ£o com o motor e recarregue.";
     }
   }
 
@@ -213,7 +251,7 @@
     let sugerido = null;
     if (a.sujeitaFatorR) sugerido = fatorR() >= 0.28 ? 'III' : 'V';
     else if (a.anexoSemFatorR) {
-      const m = a.anexoSemFatorR.match(/(I{1,3}|IV|V)/);
+      const m = a.anexoSemFatorR.match(/(III|II|IV|I|V)/);
       if (m) sugerido = m[1];
     }
     if (sugerido && ANEXOS[sugerido]) $('#anexo').value = sugerido;
@@ -303,6 +341,7 @@
     $("#atividade").addEventListener("change", function () {
       sugerirAnexo();
       atualizarAjudaAtividade();
+      renderDas();
     });
     $("#tpDoc").addEventListener("change", function () {
       carregarAtividades().then(function () {
@@ -316,12 +355,12 @@
         renderDas();
       });
     });
-    for (const camp of ["#pIBS", "#pCBS"]) {
-      document.querySelector(camp).addEventListener("input", function () {
-        state.cbsFixo = $("#pCBS").value;
-        renderDas();
-      });
-    }
+    // SÃ³ o campo de CBS fixa o percentual; mexer no IBS nÃ£o deve congelar a CBS.
+    $("#pCBS").addEventListener("input", function () {
+      state.cbsFixo = $("#pCBS").value;
+      renderDas();
+    });
+    $("#pIBS").addEventListener("input", renderDas);
     $("#reestimar").addEventListener("click", function () {
       state.cbsFixo = null;
       $("#pIBS").value = pctInput(0.1);
@@ -355,7 +394,7 @@
     box.innerHTML = "";
     const objetos = Array.isArray(j.objetos) ? j.objetos : [];
     if (!objetos.length) {
-      falha("Sem itens calculados", "O motor respondeu sem itens. Confira a operacao.", []);
+      falha("Sem itens calculados", "O motor respondeu sem itens. Confira a operaÃ§Ã£o.", []);
       return;
     }
 
@@ -364,7 +403,8 @@
     const baseTotal = Number(j.total && j.total.vRBSNtot != null ? j.total.vRBSNtot : enviado.bases.reduce(function (s, b) { return s + b; }, 0));
     const is = Number(j.total && j.total.totalIs != null ? j.total.totalIs : 0);
     const d = dadosDas();
-    const dasOperacao = d && !d.zero ? baseTotal * d.efetiva / 100 : 0;
+    const dasAplicavel = d && !d.zero && !d.fora && Number.isFinite(d.efetiva);
+    const dasOperacao = dasAplicavel ? baseTotal * d.efetiva / 100 : null;
 
     const h2 = document.createElement("h2");
     h2.textContent = "Resultado";
@@ -373,25 +413,29 @@
     const resumo = document.createElement("div");
     resumo.className = "resumo";
     resumo.append(
-      tile("Base da operação", money(baseTotal), ""),
+      tile("Base da operaÃ§Ã£o", money(baseTotal), ""),
       tile("IBS", money(ibs), ""),
       tile("CBS", money(cbs), ""),
-      tile("Crédito ao comprador (IBS + CBS)", money(ibs + cbs), "destaque")
+      tile("CrÃ©dito ao comprador (IBS + CBS)", money(ibs + cbs), "destaque")
     );
     box.append(resumo);
 
     const compara = document.createElement("p");
     compara.className = "dica";
-    compara.textContent = "DAS estimado sobre a mesma base: " + money(dasOperacao) +
-      (d && !d.zero ? " (alíquota efetiva " + pct(d.efetiva) + ", Anexo " + d.anexo + ")." : ".") +
-      (is > 0 ? " Imposto Seletivo informado: " + money(is) + "." : "");
+    let textoDas;
+    if (d && d.zero) textoDas = "Atividade 90: operaÃ§Ã£o nÃ£o tributÃ¡vel, sem DAS sobre esta receita.";
+    else if (d && d.fora) textoDas = "DAS nÃ£o estimado: " + d.motivo;
+    else if (dasAplicavel) textoDas = "DAS estimado sobre a mesma base: " + money(dasOperacao) +
+      " (alÃ­quota efetiva " + pct(d.efetiva) + ", Anexo " + d.anexo + ").";
+    else textoDas = "Informe o RBT12 para estimar o DAS sobre esta base.";
+    compara.textContent = textoDas + (is > 0 ? " Imposto Seletivo informado: " + money(is) + "." : "");
     box.append(compara);
 
     const tabela = document.createElement("table");
     tabela.className = "tabela";
     const thead = document.createElement("thead");
     const trh = document.createElement("tr");
-    for (const t of ["Item", "Base", "IBS", "CBS", "Situação"]) {
+    for (const t of ["Item", "Base", "IBS", "CBS", "SituaÃ§Ã£o"]) {
       const th = document.createElement("th");
       th.textContent = t;
       trh.append(th);
@@ -415,7 +459,7 @@
       const badge = document.createElement("span");
       const estado = o.estadoItem || "-";
       badge.className = "badge " + (estado === "CALCULADO" ? "ok" : estado === "NAO_CALCULADO" ? "aviso" : "erro");
-      badge.textContent = estado === "CALCULADO" ? "Calculado" : estado === "NAO_CALCULADO" ? "Não calculado" : "Inconsistência";
+      badge.textContent = estado === "CALCULADO" ? "Calculado" : estado === "NAO_CALCULADO" ? "NÃ£o calculado" : "InconsistÃªncia";
       tdEstado.append(badge);
       tr.append(tdNum, tdBase, tdIbs, tdCbs, tdEstado);
       tbody.append(tr);
@@ -439,15 +483,15 @@
 
     if (!atividade) problemas.push("Selecione a atividade da nota.");
     if (!data || data < "2027-01-01") problemas.push("A data do fato gerador deve ser 2027-01-01 ou posterior.");
-    if (!Number.isFinite(pIBS) || pIBS < 0 || pIBS > 100) problemas.push("Alíquota efetiva do IBS inválida (0 a 100%).");
-    if (!Number.isFinite(pCBS) || pCBS < 0 || pCBS > 100) problemas.push("Alíquota efetiva da CBS inválida (0 a 100%).");
+    if (!Number.isFinite(pIBS) || pIBS < 0 || pIBS > 100) problemas.push("AlÃ­quota efetiva do IBS invÃ¡lida (0 a 100%).");
+    if (!Number.isFinite(pCBS) || pCBS < 0 || pCBS > 100) problemas.push("AlÃ­quota efetiva da CBS invÃ¡lida (0 a 100%).");
     for (const it of itens) {
-      if (!(it.base > 0)) problemas.push("Item " + it.numero + ": informe a base de calculo.");
-      if (it.ncm.length !== 8) problemas.push("Item " + it.numero + ": o NCM deve ter 8 digitos.");
-      if (it.cct.length !== 6) problemas.push("Item " + it.numero + ": o cClassTrib deve ter 6 digitos.");
+      if (!(it.base > 0)) problemas.push("Item " + it.numero + ": informe a base de cÃ¡lculo.");
+      if (it.ncm.length !== 8) problemas.push("Item " + it.numero + ": o NCM deve ter 8 dÃ­gitos.");
+      if (it.cct.length !== 6) problemas.push("Item " + it.numero + ": o cClassTrib deve ter 6 dÃ­gitos.");
     }
     if (problemas.length) {
-      falha("Confira os dados", "", problemas.map(function (p) { return { titulo: "Atencao", detalhe: p }; }));
+      falha("Confira os dados", "", problemas.map(function (p) { return { titulo: "AtenÃ§Ã£o", detalhe: p }; }));
       $("#resultado").scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
@@ -475,9 +519,9 @@
     state.calculando = true;
     const botao = $("#calcular");
     botao.disabled = true;
-    botao.textContent = "Calculando…";
+    botao.textContent = "Calculandoâ€¦";
     try {
-      const r = await fetch(API + "/calculadora/observabilidade/simples-nacional", {
+      const r = await buscar("/calculadora/observabilidade/simples-nacional", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify(payload),
@@ -487,15 +531,15 @@
         const erros = ((j && j.errors) || []).map(function (e) {
           return { titulo: (e.code || "Erro") + " - " + (e.title || ""), detalhe: e.detail || "" };
         });
-        falha("O motor recusou o cálculo", (j && j.detail) || ("A API respondeu HTTP " + r.status + "."), erros);
+        falha("O motor recusou o cÃ¡lculo", (j && j.detail) || ("A API respondeu HTTP " + r.status + "."), erros);
       } else {
         renderResultado(j, { bases: itens.map(function (it) { return it.base; }) });
       }
     } catch (e) {
       falha(
-        "Motor oficial indisponível",
-        "Não foi possível falar com a API do Simples Nacional. Verifique se o servico esta rodando na porta 8082 e recarregue a pagina.",
-        [{ titulo: e.message, detalhe: "" }]
+        "Motor indisponÃ­vel",
+        "NÃ£o foi possÃ­vel falar com o motor do Simples. Se o serviÃ§o no Render estava hibernando, aguarde um minuto e clique de novo.",
+        [{ titulo: e.name === "AbortError" ? "Tempo esgotado (90 s)" : e.message, detalhe: "" }]
       );
     } finally {
       state.calculando = false;
