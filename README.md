@@ -44,3 +44,7 @@ motor, use `?api=<base>`.
 - **IBS/CBS**: calculado pelo motor oficial (NT 2026.005). As alíquotas de
   referência ainda dependem de regulamentação; o resultado traz o aviso de
   dados simulados quando for o caso.
+
+## Teste do catalogo (cAtivSN)
+
+`node teste-catalogo.js` carrega o `app.js` de producao num contexto isolado e confere que o catalogo de atividades so faz GET quando o **ano** da data muda; trocar a data no mesmo ano ou o tipo de documento (55/65/91) reaproveita o cache. Sai com codigo 0 quando tudo passa.
