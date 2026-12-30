@@ -45,6 +45,14 @@ motor, use `?api=<base>`.
   referência ainda dependem de regulamentação; o resultado traz o aviso de
   dados simulados quando for o caso.
 
+Atualizado em 30/12/2026: o cálculo por operação vale a partir de
+01/03/2027. Em janeiro e fevereiro de 2027 não há apuração de IBS/CBS no
+Simples Nacional — a Resolução CGSN nº 200/2026 suspende de 01/01 a
+28/02/2027 os dispositivos de IBS/CBS das Resoluções CGSN nº 186, 190, 196 e
+199/2026, e o DAS desse bimestre é apurado pela tributação em vigor em
+31/12/2026 (Anexos I a V da Resolução CGSN nº 140/2018), sem parcela de
+IBS/CBS.
+
 ## Teste do catalogo (cAtivSN)
 
 `node teste-catalogo.js` carrega o `app.js` de producao num contexto isolado e confere que o catalogo de atividades so faz GET quando o **ano** da data muda; trocar a data no mesmo ano ou o tipo de documento (55/65/91) reaproveita o cache. Sai com codigo 0 quando tudo passa.

@@ -564,7 +564,7 @@
     if (d.avisos.length) partes.push(d.avisos.join(" "));
     const atual = atualAtividade();
     if (Number.isFinite(d.fr) && atual && atual.sujeitaFatorR) partes.push(`Fator R: ${pct(d.fr * 100)}.`);
-    partes.push(`Estimativa: ${pct(ANEXOS[d.anexo].cbs)} do DAS vira CBS; IBS-teste de 0,1%. Confira no PGDAS-D.`);
+    partes.push(`Estimativa a partir de 01/03/2027: ${pct(ANEXOS[d.anexo].cbs)} do DAS vira CBS; IBS-teste de 0,1%. Em jan./fev. de 2027 não há parcela de IBS/CBS no DAS (Resolução CGSN nº 200/2026). Confira no PGDAS-D.`);
     $("#dasFonte").textContent = partes.join(" ");
   }
 
